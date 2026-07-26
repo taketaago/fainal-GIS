@@ -326,6 +326,24 @@
     <script>
         const SPREADSHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSMAjeqUHIilk5rNRIArZefbATfIe5cp-Y7sKG6itEtNxDnjWUd9iq350InJmXqhC2cVsV48uzGINOK/pub?output=csv";
 
+        // ★【追加】関連ネットワーク（人物・会社ノード）
+        const networkNodes = [
+            { id: "shogakukan", name: "小学館（神保町）", lng: 139.7578, lat: 35.6958, role: "studio", genre: "comic", desc: "『週刊少年サンデー』等の発行元拠点。" },
+            { id: "takahashirumiko", name: "高橋留美子先生（練馬）", lng: 139.6544, lat: 35.7378, role: "studio", genre: "comic", desc: "『うる星やつら』『らんま1/2』『犬夜叉』など多数のヒット作を執筆。" },
+            { id: "fujitakazuhiro", name: "藤田和日郎先生（練馬）", lng: 139.6300, lat: 35.7420, role: "studio", genre: "comic", desc: "『うしおととら』『からくりサーカス』等。高橋留美子作品から熱烈な影響を受ける。" },
+            { id: "shimamotokazuhiro", name: "島本和彦先生（札幌）", lng: 141.3545, lat: 43.0621, role: "studio", genre: "comic", desc: "『炎の転校生』『逆境ナイン』『アオイホノオ』等。藤田先生との激しいライバル関係や高橋作品へのリスペクトで有名。" }
+        ];
+
+        // ★【追加】関連ネットワーク（結ぶ線データ）
+        const networkLinks = [
+            { from: "takahashirumiko", to: "shogakukan", label: "連載・出版（週刊少年サンデー）" },
+            { from: "fujitakazuhiro", to: "shogakukan", label: "連載・出版（週刊少年サンデー）" },
+            { from: "shimamotokazuhiro", to: "shogakukan", label: "連載・出版（週刊少年サンデー）" },
+            { from: "fujitakazuhiro", to: "takahashirumiko", label: "創作的影響・リスペクト" },
+            { from: "shimamotokazuhiro", to: "takahashirumiko", label: "熱烈なオマージュ・同世代ライバル" },
+            { from: "shimamotokazuhiro", to: "fujitakazuhiro", label: "熱いライバル関係・相互影響" }
+        ];
+
         const map = new maplibregl.Map({
             container: 'map',
             style: {
@@ -358,6 +376,29 @@
 
         let locations = [];
         let currentMarkers = [];
+
+        // ★【追加】線描画用 GeoJSON 生成関数
+        function createGeoJSONLines(nodes, links) {
+            const nodeMap = new Map(nodes.map(n => [n.id, n]));
+            const features = links.map(link => {
+                const source = nodeMap.get(link.from);
+                const target = nodeMap.get(link.to);
+                if (!source || !target) return null;
+                return {
+                    'type': 'Feature',
+                    'properties': { 'label': link.label },
+                    'geometry': {
+                        'type': 'LineString',
+                        'coordinates': [
+                            [source.lng, source.lat],
+                            [target.lng, target.lat]
+                        ]
+                    }
+                };
+            }).filter(f => f !== null);
+
+            return { 'type': 'FeatureCollection', 'features': features };
+        }
 
         function parseCSV(csvText) {
             const lines = csvText.trim().split(/\r?\n/);
@@ -406,13 +447,24 @@
                 const response = await fetch(SPREADSHEET_CSV_URL);
                 const csvText = await response.text();
                 locations = parseCSV(csvText);
+
+                // ★【追加】追加した人物・会社ノードをスプレッドシートデータと合体
+                networkNodes.forEach(node => {
+                    locations.push({
+                        lng: node.lng,
+                        lat: node.lat,
+                        name: node.name,
+                        tags: [node.role, node.genre],
+                        desc: node.desc
+                    });
+                });
+
                 updateMarkers();
             } catch (error) {
                 console.error("データの取得に失敗しました:", error);
             }
         }
 
-        // タグからマーカーの色を割り当てる関数
         function getMarkerColor(tags) {
             if (tags.includes('comic')) {
                 return '#FF2D55'; // 漫画: 赤
@@ -421,18 +473,16 @@
             } else if (tags.includes('anime')) {
                 return '#AF52DE'; // アニメ: 紫
             }
-            return '#3388ff'; // デフォルト色
+            return '#3388ff';
         }
 
         function updateMarkers() {
-            // 既存マーカーの削除
             currentMarkers.forEach(m => m.remove());
             currentMarkers = [];
 
             const checkedRoles = Array.from(document.querySelectorAll('.filter-role:checked')).map(el => el.value);
             const checkedGenres = Array.from(document.querySelectorAll('.filter-genre:checked')).map(el => el.value);
 
-            // フィルター条件に一致するスポットを取得
             const filteredLocations = locations.filter(loc => {
                 if (isNaN(loc.lng) || isNaN(loc.lat)) return false;
                 const hasRole = loc.tags.some(tag => checkedRoles.includes(tag));
@@ -440,32 +490,29 @@
                 return hasRole && hasGenre;
             });
 
-            // 五十音順（あいうえお順）にソート
             filteredLocations.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 
-            // リストコンテナを取得・初期化
             const listContainer = document.getElementById('locationList');
             listContainer.innerHTML = '';
 
             filteredLocations.forEach(loc => {
-                // ポップアップ設定
-                const popup = new maplibregl.Popup().setHTML(`<h3>${loc.name}</h3><p>タグ: ${loc.tags.join(', ')}</p>`);
+                const popupContent = loc.desc 
+                    ? `<h3>${loc.name}</h3><p>${loc.desc}</p><p><small>タグ: ${loc.tags.join(', ')}</small></p>`
+                    : `<h3>${loc.name}</h3><p>タグ: ${loc.tags.join(', ')}</p>`;
 
-                // ★ タグに応じたマーカーのカラー判定 ★
+                const popup = new maplibregl.Popup().setHTML(popupContent);
                 const markerColor = getMarkerColor(loc.tags);
 
-                // カラーを指定してマーカー作成
                 const marker = new maplibregl.Marker({ color: markerColor })
                     .setLngLat([loc.lng, loc.lat])
                     .setPopup(popup)
                     .addTo(map);
 
-                // マーカーをクリックした時に目的地へ移動（flyTo）
                 const markerElement = marker.getElement();
                 markerElement.addEventListener('click', () => {
                     map.flyTo({
                         center: [loc.lng, loc.lat],
-                        zoom: 14,
+                        zoom: 10,
                         speed: 1.2,
                         essential: true
                     });
@@ -473,7 +520,6 @@
 
                 currentMarkers.push(marker);
 
-                // 右側リスト項目の作成
                 const listItem = document.createElement('div');
                 listItem.className = 'list-item';
                 listItem.innerHTML = `
@@ -481,11 +527,10 @@
                     <div class="list-item-tags">${loc.tags.join(', ')}</div>
                 `;
 
-                // リストの項目をクリックした時に目的地へ移動してポップアップを開く
                 listItem.addEventListener('click', () => {
                     map.flyTo({
                         center: [loc.lng, loc.lat],
-                        zoom: 14,
+                        zoom: 10,
                         speed: 1.2,
                         essential: true
                     });
@@ -529,6 +574,28 @@
         });
 
         map.on('load', () => {
+            // ★【追加】マップロード時に関連線の GeoJSON ソースとレイヤーを設置
+            map.addSource('connections', {
+                'type': 'geojson',
+                'data': createGeoJSONLines(networkNodes, networkLinks)
+            });
+
+            map.addLayer({
+                'id': 'connection-lines',
+                'type': 'line',
+                'source': 'connections',
+                'layout': {
+                    'line-join': 'round',
+                    'line-cap': 'round'
+                },
+                'paint': {
+                    'line-color': '#FF2D55',
+                    'line-width': 3,
+                    'line-opacity': 0.8,
+                    'line-dasharray': [2, 2]
+                }
+            });
+
             fetchLocations();
 
             document.querySelectorAll('.filter-role').forEach(checkbox => {
